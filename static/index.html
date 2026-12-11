@@ -175,7 +175,7 @@ function renderMotor() {
   const body=records.slice(-30).reverse().map(r=>`<tr><td>${r.Timestamp||''}</td><td>${r.Motor_Status||''}</td><td>${r.Temperature??''} C</td><td>${r.Alert||'NORMAL'}</td><td>${r.Vibration==null?'Simulated':r.Vibration}</td></tr>`);
   document.getElementById('primary').innerHTML=table(['Timestamp','Status','Temperature','Related alert','Vibration'],body);
   document.getElementById('secondary-title').textContent='Maintenance projection';
-  document.getElementById('secondary').innerHTML=card('Runtime',maintenance.runtime_hours==null?'N/A':maintenance.runtime_hours+' h','Observed historical runtime','green')+'<div style="height:8px"></div>'+card('Downtime',maintenance.downtime_hours==null?'N/A':maintenance.downtime_hours+' h','Observed historical downtime','orange')+'<div class="detail">'+(maintenance.explanation||'')+'</div>'; 
+  document.getElementById('secondary').innerHTML=card('Runtime',maintenance.runtime_hours==null?'N/A':maintenance.runtime_hours+' h','Observed historical runtime','green')+'<div style="height:8px"></div>'+card('Downtime',maintenance.downtime_hours==null?'N/A':maintenance.downtime_hours+' h','Observed historical downtime','orange')+'<div class="detail">'+(maintenance.explanation||'')+'</div>';
 }
 
 async function renderThreats() {
