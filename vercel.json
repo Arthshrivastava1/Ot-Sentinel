@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "routes": [
+    { "src": "/(.*)", "dest": "app.py" }
+  ],
+  "functions": {
+    "app.py": {
+      "excludeFiles": "{.venv/**,tests/**,dashboard/**,screenshots/**,honeypot/**,network_monitor/**,plc_simulation/*backup*.py,**/*.ui_backup_*,**/*.backup_*}"
+    }
+  }
+}
