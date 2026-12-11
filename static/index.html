@@ -186,7 +186,7 @@ async function renderAlerts() {
   async function drawAlerts(){let severity=document.getElementById('alert-severity').value,status=document.getElementById('alert-status').value;let query=alertData;if(severity)query=query.filter(r=>r.severity===severity);if(status)query=query.filter(r=>r.status===status);const body=query.map(r=>`<tr><td>${r.timestamp}</td><td><span class="severity ${r.severity}">${r.severity}</span></td><td>${r.title}</td><td>${r.status}</td><td><button class="action-button" data-alert="${r.id}" data-status="Acknowledged">Acknowledge</button> <button class="action-button primary" data-alert="${r.id}" data-status="Resolved">Resolve</button></td></tr>`);document.getElementById('alert-table').innerHTML=table(['Timestamp','Severity','Alert','Status','Action'],body);document.querySelectorAll('[data-alert]').forEach(button=>button.onclick=async()=>{await fetch('/api/alerts/'+button.dataset.alert,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:button.dataset.status,analyst:'Analyst'})});await loadData();await renderAlerts();});}
   document.getElementById('alert-severity').onchange=drawAlerts;document.getElementById('alert-status').onchange=drawAlerts;drawAlerts();
   document.getElementById('secondary-title').textContent='Alert handling';
-  document.getElementById('secondary').innerHTML='<div class="empty">Select acknowledgement or resolution in the alert queue.</div>'; 
+  document.getElementById('secondary').innerHTML='<div class="empty">Select acknowledgement or resolution in the alert queue.</div>';
 }
 
 function renderIncidents() {
