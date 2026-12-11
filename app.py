@@ -1,3 +1,4 @@
+import io
 import os
 import random
 import shutil
@@ -7,9 +8,18 @@ from typing import Optional
 
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 
 from detection_engine.siem_store import SIEMStore
+from detection_engine.advanced_engine import (
+    anomaly_findings,
+    executive_summary,
+    incident_trends,
+    load_sensor_frame,
+    motor_maintenance,
+    sensor_health,
+)
+from detection_engine.correlation_engine import analyze_sensor_data
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "plc_simulation"
@@ -163,6 +173,12 @@ def alerts(severity: Optional[str] = Query(default=None), status: Optional[str] 
         derived = [item for item in derived if item["severity"].upper() == severity.upper()]
     if status:
         derived = [item for item in derived if item["status"].lower() == status.lower()]
+    deduplicated = {}
+    for item in derived:
+        key = f'{item["severity"]}|{item["title"]}|{item["timestamp"][:16]}'
+        if key not in deduplicated:
+            deduplicated[key] = item
+    derived = list(deduplicated.values())
     derived.sort(key=lambda item: item["timestamp"], reverse=True)
     return derived[-200:]
 
@@ -170,13 +186,33 @@ def alerts(severity: Optional[str] = Query(default=None), status: Optional[str] 
 @app.post("/api/alerts/{alert_id}")
 def update_alert(alert_id: str, payload: dict):
     status = str(payload.get("status", "Acknowledged"))
-    if status not in ("Open", "Acknowledged", "Resolved"):
+    if status not in ("Open", "Acknowledged", "Resolved", "Escalated"):
         raise HTTPException(status_code=400, detail="Invalid alert status")
     analyst = str(payload.get("analyst", "Analyst"))
     update = {"id": alert_id, "status": status, "analyst": analyst, "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
     runtime_alerts[:] = [item for item in runtime_alerts if item["id"] != alert_id]
     runtime_alerts.append(update)
     return update
+
+
+@app.get("/api/config")
+def simulation_config():
+    return {
+        "temperature_threshold": 75.0,
+        "pressure_threshold": 8.0,
+        "correlation_window_minutes": 5,
+        "anomaly_method": "Local z-score with configured threshold rules",
+    }
+
+
+@app.get("/api/plc-devices")
+def plc_devices():
+    devices = [
+        {"name": "PLC-01", "location": "Process Line A", "status": plc_state["status"], "mode": plc_state["simulation_mode"], "protocol": "Modbus TCP", "health": "Available"},
+        {"name": "PLC-02", "location": "Process Line B", "status": "RUNNING", "mode": "normal", "protocol": "EtherNet/IP", "health": "Available"},
+        {"name": "PLC-03", "location": "Utilities", "status": "STOPPED", "mode": "maintenance", "protocol": "EtherNet/IP", "health": "Maintenance"},
+    ]
+    return devices
 
 
 @app.get("/api/plc")
@@ -226,13 +262,17 @@ def plc_action(payload: dict):
 def network():
     return {
         "devices": [
-            {"name": "PLC-01", "ip": "192.168.1.10", "type": "Programmable Logic Controller", "status": "SIMULATED ONLINE", "indicator": "Normal"},
-            {"name": "HMI-01", "ip": "192.168.1.20", "type": "Human Machine Interface", "status": "SIMULATED ONLINE", "indicator": "Normal"},
-            {"name": "SCADA-01", "ip": "192.168.1.30", "type": "Supervisory Control and Data Acquisition", "status": "SIMULATED ONLINE", "indicator": "Normal"},
-            {"name": "ENG-WS-01", "ip": "192.168.1.40", "type": "Engineering workstation", "status": "SIMULATED ONLINE", "indicator": "Normal"},
+            {"name": "PLC-01", "ip": "192.168.1.10", "mac": "02:00:00:00:01:10", "type": "Programmable Logic Controller", "protocol": "Modbus TCP", "status": "SIMULATED ONLINE", "indicator": "Normal", "connections": ["HMI-01", "SCADA-01", "Sensor-Gateway-01"]},
+            {"name": "PLC-02", "ip": "192.168.1.11", "mac": "02:00:00:00:01:11", "type": "Programmable Logic Controller", "protocol": "EtherNet/IP", "status": "SIMULATED ONLINE", "indicator": "Normal", "connections": ["SCADA-01", "Motor-Sensor-01"]},
+            {"name": "HMI-01", "ip": "192.168.1.20", "mac": "02:00:00:00:01:20", "type": "Human Machine Interface", "protocol": "OPC UA / HTTPS", "status": "SIMULATED ONLINE", "indicator": "Normal", "connections": ["PLC-01", "SCADA-01"]},
+            {"name": "SCADA-01", "ip": "192.168.1.30", "mac": "02:00:00:00:01:30", "type": "Supervisory Control and Data Acquisition", "protocol": "OPC UA", "status": "SIMULATED ONLINE", "indicator": "Normal", "connections": ["PLC-01", "PLC-02", "HMI-01"]},
+            {"name": "ENG-WS-01", "ip": "192.168.1.40", "mac": "02:00:00:00:01:40", "type": "Engineering workstation", "protocol": "RDP / HTTPS", "status": "SIMULATED ONLINE", "indicator": "Normal", "connections": ["HMI-01", "SCADA-01"]},
+            {"name": "Sensor-Gateway-01", "ip": "192.168.1.50", "mac": "02:00:00:00:01:50", "type": "Sensor gateway", "protocol": "Modbus TCP", "status": "SIMULATED ONLINE", "indicator": "Normal", "connections": ["PLC-01"]},
+            {"name": "Motor-Sensor-01", "ip": "192.168.1.51", "mac": "02:00:00:00:01:51", "type": "Motor vibration sensor", "protocol": "Modbus TCP", "status": "SIMULATED ONLINE", "indicator": "Normal", "connections": ["PLC-02"]},
         ],
         "traffic": [],
         "scan_performed": False,
+        "simulated_protocols": ["Modbus TCP", "EtherNet/IP", "OPC UA", "RDP", "HTTPS"],
     }
 
 
@@ -270,12 +310,219 @@ def events_csv():
     )
 
 
+@app.get("/api/overview")
+def advanced_overview():
+    frame = _sensor_frame()
+    incidents_frame = store.list_incidents()
+    anomalies = anomaly_findings(frame)
+    summary = executive_summary(frame, incidents_frame)
+    uptime = round((1.0 - (len(frame[frame["Motor_Status"] == "STOPPED"]) / max(1, len(frame))) / 3) * 100, 1) if not frame.empty else 100.0
+    return {
+        "summary": summary,
+        "health": sensor_health(frame),
+        "anomalies": anomalies[:30],
+        "trends": incident_trends(frame),
+        "uptime_percent": uptime,
+        "asset_health": {
+            "PLC-01": "Running" if plc_state["status"] == "RUNNING" else "Stopped",
+            "HMI-01": "Available",
+            "SCADA-01": "Available",
+        },
+    }
+
+
+@app.get("/api/live-analytics")
+def live_analytics():
+    frame = _sensor_frame()
+    temperature = _series_statistics(frame["Temperature"]) if not frame.empty else {"mean": 0.0, "std": 0.0, "median": 0.0}
+    pressure = _series_statistics(frame["Pressure"]) if not frame.empty else {"mean": 0.0, "std": 0.0, "median": 0.0}
+    latest = frame.iloc[-1].to_dict() if not frame.empty else None
+    if latest:
+        latest["Timestamp"] = frame.iloc[-1]["Timestamp"].strftime("%Y-%m-%d %H:%M:%S")
+    return {
+        "latest": latest,
+        "temperature_baseline": temperature,
+        "pressure_baseline": pressure,
+        "anomalies": anomaly_findings(frame)[:20],
+        "thresholds": {"temperature": 75.0, "pressure": 8.0},
+    }
+
+
+def _series_statistics(series):
+    clean = pd.to_numeric(series, errors="coerce").dropna()
+    if clean.empty:
+        return {"mean": 0.0, "std": 0.0, "median": 0.0}
+    return {"mean": round(float(clean.mean()), 2), "std": round(float(clean.std()) if len(clean) > 1 else 0.0, 2), "median": round(float(clean.median()), 2)}
+
+
+@app.get("/api/motor-advanced")
+def motor_advanced():
+    frame = _sensor_frame()
+    return motor_maintenance(frame)
+
+
+@app.get("/api/topology")
+def topology():
+    device_response = network()
+    nodes = []
+    edges = []
+    for device in device_response["devices"]:
+        nodes.append({"id": device["name"], "label": device["name"], "type": device["type"], "ip": device["ip"], "protocol": device["protocol"], "status": device["status"]})
+        for target in device["connections"]:
+            edges.append({"source": device["name"], "target": target, "protocol": device["protocol"]})
+    return {"nodes": nodes, "edges": edges, "protocols": device_response["simulated_protocols"]}
+
+
+@app.post("/api/incidents/{incident_id}/evidence")
+def add_incident_evidence(incident_id: str, payload: dict):
+    evidence_id = store.add_evidence(
+        incident_id,
+        str(payload.get("evidence_type", "Analyst note")),
+        str(payload.get("title", "Investigation evidence")),
+        str(payload.get("description", "")),
+        str(payload.get("source", "OT-SENTINEL")),
+    )
+    return {"status": "ok", "evidence_id": evidence_id}
+
+
+@app.get("/api/incidents/{incident_id}/evidence")
+def incident_evidence(incident_id: str):
+    return store.list_evidence(incident_id).to_dict(orient="records")
+
+
+@app.get("/api/audit-integrity")
+def audit_integrity(incident_id: Optional[str] = Query(default=None)):
+    return store.verify_audit_integrity(incident_id)
+
+
+@app.get("/api/incidents/{incident_id}/report.pdf")
+def incident_report_pdf(incident_id: str):
+    try:
+        from reportlab.lib.pagesizes import letter
+        from reportlab.pdfgen import canvas
+    except ImportError:
+        raise HTTPException(status_code=503, detail="PDF reporting dependency is not installed")
+
+    frame = store.list_incidents()
+    match = frame[frame["Incident_ID"].astype(str) == incident_id]
+    if match.empty:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    incident = match.iloc[0]
+    evidence = store.list_evidence(incident_id)
+    output = io.BytesIO()
+    pdf = canvas.Canvas(output, pagesize=letter)
+    width, height = letter
+    y = height - 50
+    pdf.setTitle(f"OT SENTINEL Incident Report - {incident_id}")
+    pdf.setFont("Helvetica-Bold", 16)
+    pdf.drawString(50, y, "OT SENTINEL Incident Report")
+    y -= 24
+    pdf.setFont("Helvetica", 9)
+    pdf.drawString(50, y, "Educational local simulation only - not confirmed real cyberattack evidence")
+    y -= 30
+
+    report_fields = [
+        ("Incident ID", incident_id), ("Created", incident["Created_At"]),
+        ("Severity", incident["Severity"]), ("Status", incident["Status"]),
+        ("Priority", f'{incident["Priority"]} ({incident["Priority_Score"]}/100)'),
+        ("Assigned analyst", incident["Assigned_To"]), ("Title", incident["Title"]),
+    ]
+    for label, value in report_fields:
+        pdf.setFont("Helvetica-Bold", 9)
+        pdf.drawString(50, y, f"{label}: ")
+        pdf.setFont("Helvetica", 9)
+        pdf.drawString(130, y, str(value)[:78])
+        y -= 18
+
+    y -= 8
+    pdf.setFont("Helvetica-Bold", 10)
+    pdf.drawString(50, y, "Description")
+    y -= 16
+    pdf.setFont("Helvetica", 9)
+    text = str(incident["Description"])
+    for start in range(0, len(text), 95):
+        pdf.drawString(50, y, text[start:start + 95])
+        y -= 14
+
+    y -= 12
+    pdf.setFont("Helvetica-Bold", 10)
+    pdf.drawString(50, y, "Evidence")
+    y -= 16
+    pdf.setFont("Helvetica", 9)
+    if evidence.empty:
+        pdf.drawString(50, y, "No evidence records added.")
+    else:
+        for _, row in evidence.iterrows():
+            line = f'{row["Timestamp"]} - {row["Title"]}: {row["Description"]}'
+            for start in range(0, len(line), 95):
+                pdf.drawString(50, y, line[start:start + 95])
+                y -= 13
+
+    pdf.save()
+    return Response(
+        content=output.getvalue(),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename={incident_id}_report.pdf"},
+    )
+
+
+@app.get("/api/audit.json")
+def audit_json():
+    return Response(
+        store.get_audit().to_json(orient="records", indent=2),
+        media_type="application/json",
+        headers={"Content-Disposition": "attachment; filename=ot_sentinel_audit.json"},
+    )
+
+
+@app.get("/api/events.json")
+def events_json():
+    return Response(
+        pd.DataFrame(event_history(severity=None, search=None)).to_json(orient="records", indent=2),
+        media_type="application/json",
+        headers={"Content-Disposition": "attachment; filename=ot_sentinel_events.json"},
+    )
+
+
+@app.get("/api/incidents.json")
+def incidents_json():
+    return Response(
+        store.list_incidents().to_json(orient="records", indent=2),
+        media_type="application/json",
+        headers={"Content-Disposition": "attachment; filename=ot_sentinel_incidents.json"},
+    )
+
+
 @app.get("/api/incidents")
 def incidents(
     severity: Optional[str] = Query(default=None),
     status: Optional[str] = Query(default=None),
     search: Optional[str] = Query(default=None),
 ):
+    try:
+        sensor_frame = _sensor_frame()
+        _, correlated = analyze_sensor_data(sensor_frame)
+        for _, item in correlated.iterrows():
+            store.create_incident({
+                "Event_Key": str(item["Event_Key"]),
+                "Created_At": str(item["Start_Time"]),
+                "Severity": str(item["Severity"]),
+                "Title": "CORRELATED: " + str(item["Correlated_Events"]),
+                "Source": str(item["Source"]),
+                "Description": str(item["Description"]),
+                "Event_Count": int(item["Event_Count"]),
+                "Correlated_Events": str(item["Correlated_Events"]),
+                "MITRE_Tactic": str(item["MITRE_Tactic"]),
+                "MITRE_Technique": str(item["MITRE_Technique"]),
+                "Priority_Score": int(item["Priority_Score"]),
+                "Priority": str(item["Priority"]),
+                "Risk_Explanation": str(item["Risk_Explanation"]),
+                "Original_Event_IDS": str(item["Original_Event_IDS"]),
+                "Correlation_Evidence": str(item["Correlation_Evidence"]),
+            })
+    except Exception:
+        pass
+
     frame = store.list_incidents()
     if frame.empty:
         return []

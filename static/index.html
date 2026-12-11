@@ -90,14 +90,21 @@ let sensorData = null;
 let incidentData = [];
 let alertData = [];
 let threatData = null;
+let overviewData = null;
+let liveData = null;
+let maintenanceData = null;
+let topologyData = null;
+let integrityData = null;
 let currentView = 'overview';
 
 async function loadData() {
-  const names = ['/api/sensors','/api/incidents','/api/threats','/api/alerts','/api/network','/api/plc','/api/events'];
+  const names = ['/api/sensors','/api/incidents','/api/threats','/api/alerts','/api/network','/api/plc','/api/events','/api/overview','/api/live-analytics','/api/motor-advanced','/api/topology','/api/audit-integrity'];
   const responses = await Promise.all(names.map(name => fetch(name)));
   sensorData = await responses[0].json(); incidentData = await responses[1].json();
   threatData = await responses[2].json(); alertData = await responses[3].json();
   networkData = await responses[4].json(); plcData = await responses[5].json(); eventData = await responses[6].json();
+  overviewData = await responses[7].json(); liveData = await responses[8].json(); maintenanceData = await responses[9].json(); topologyData = await responses[10].json(); integrityData = await responses[11].json();
+  overviewData = await responses[7].json(); liveData = await responses[8].json(); maintenanceData = await responses[9].json(); topologyData = await responses[10].json(); integrityData = await responses[11].json();
   if (currentView === 'overview') renderOverview();
 }
 
@@ -120,22 +127,26 @@ function incidentTable(rows) {
 }
 
 function renderOverview() {
-  const latest=sensorData?.latest||{}, health=(latest.Motor_Status==='STOPPED'||latest.Alert&&latest.Alert!=='NORMAL')?'Attention needed':'Stable';
-  document.getElementById('kpis').innerHTML=card('Sensor readings',sensorData?.total||0,'Available CSV records','cyan')+card('Temperature',latest.Temperature==null?'N/A':Number(latest.Temperature).toFixed(2)+' C','Latest reading','orange')+card('Motor state',latest.Motor_Status||'UNKNOWN','PLC-01','blue')+card('Active alerts',alertData.filter(r=>r.status==='Open').length,health,'red');
-  document.getElementById('primary-title').textContent='System telemetry';
-  document.getElementById('primary').innerHTML=chart((sensorData?.records||[]).map(r=>r.Temperature))+'<div class="detail">Temperature history from the simulated sensor CSV</div>';
-  document.getElementById('secondary-title').textContent='Operational summary';
-  document.getElementById('secondary').innerHTML=card('System health',health,'Rule and threshold state','green')+'<div style="height:10px"></div>'+card('Pressure',latest.Pressure==null?'N/A':Number(latest.Pressure).toFixed(2)+' Bar','Latest reading','cyan');
+  const latest=sensorData?.latest||{}, data=overviewData||{}, health=data.health||{};
+  const anomalies=(data.anomalies||[]).length;
+  document.getElementById('kpis').innerHTML=card('Security health',health.score==null?'N/A':health.score+'/100',health.status||'Unknown','green')+card('Critical incidents',(data.summary?.critical_incidents||0),'Requires executive attention','red')+card('Open incidents',(data.summary?.open_incidents||0),'Active investigation queue','orange')+card('Uptime',data.uptime_percent==null?'N/A':data.uptime_percent+'%','Observed simulated availability','cyan');
+  document.getElementById('primary-title').textContent='Executive security summary';
+  document.getElementById('primary').innerHTML=`<div class="card blue"><div class="label">Current position</div><div class="detail" style="font-size:13px;color:#172033">${data.summary?.headline||'Local simulation summary unavailable.'}</div></div><div style="height:10px"></div>`+chart((sensorData?.records||[]).map(r=>r.Temperature))+`<div class="detail">${anomalies} recent statistical anomaly findings · ${health.communication||'Unknown'} sensor communication</div>`;
+  document.getElementById('secondary-title').textContent='Asset health and incident trend';
+  const assetRows=Object.entries(data.asset_health||{}).map(([name,status])=>`<tr><td>${name}</td><td>${status}</td></tr>`);
+  const trend=(data.trends||[]).slice(-12).map(t=>`${t.Bucket||t.bucket||''}: ${t.count||0}`).join('<br>');
+  document.getElementById('secondary').innerHTML=table(['Asset','State'],assetRows)+(trend?`<div style="margin-top:12px"><div class="label">Hourly incident trend</div><div class="detail">${trend}</div></div>`:'<div class="detail">No incident trend buckets.</div>');
 }
 
 function renderLive() {
-  const records=sensorData?.records||[], latest=sensorData?.latest||{};
-  document.getElementById('kpis').innerHTML=card('Latest temperature',latest.Temperature??'N/A','Degrees Celsius','orange')+card('Latest pressure',latest.Pressure??'N/A','Bar','cyan')+card('Motor state',latest.Motor_Status||'UNKNOWN','PLC-01','green')+card('Sensor alerts',sensorData?.alerts||0,'Historical threshold records','red');
-  document.getElementById('primary-title').textContent='Temperature and pressure history';
-  document.getElementById('primary').innerHTML='<div class="detail">Temperature</div>'+chart(records.map(r=>r.Temperature))+'<div class="detail">Pressure</div>'+chart(records.map(r=>r.Pressure),'pressure');
-  document.getElementById('secondary-title').textContent='Recent readings';
-  const body=records.slice(-12).reverse().map(r=>`<tr><td>${r.Timestamp||''}</td><td>${r.Temperature??''}</td><td>${r.Pressure??''}</td><td>${r.Motor_Status||''}</td></tr>`);
-  document.getElementById('secondary').innerHTML=table(['Time','Temp','Pressure','Motor'],body);
+  const records=sensorData?.records||[], latest=liveData?.latest||sensorData?.latest||{};
+  const temp=liveData?.temperature_baseline||{}, pressure=liveData?.pressure_baseline||{};
+  document.getElementById('kpis').innerHTML=card('Latest temperature',latest.Temperature==null?'N/A':latest.Temperature+' C','Mean '+(temp.mean||0),'orange')+card('Latest pressure',latest.Pressure==null?'N/A':latest.Pressure+' Bar','Mean '+(pressure.mean||0),'cyan')+card('Sensor communication',(liveData?.latest?'Fresh':'Unknown'),'Threshold baselines active','green')+card('Anomaly findings',(liveData?.anomalies||[]).length,'Statistical deviation review','red');
+  document.getElementById('primary-title').textContent='Temperature and pressure trends';
+  document.getElementById('primary').innerHTML='<div class="detail">Temperature · baseline '+temp.mean+' C · deviation '+temp.std+'</div>'+chart(records.map(r=>r.Temperature))+'<div class="detail">Pressure · baseline '+pressure.mean+' Bar · deviation '+pressure.std+'</div>'+chart(records.map(r=>r.Pressure),'pressure');
+  document.getElementById('secondary-title').textContent='Pre-threshold anomalies';
+  const body=(liveData?.anomalies||[]).slice(0,12).map(r=>`<tr><td>${r.timestamp}</td><td>${r.type}</td><td>${r.confidence}%</td></tr>`);
+  document.getElementById('secondary').innerHTML=table(['Time','Anomaly','Confidence'],body);
 }
 
 async function plcRequest(action,mode='normal') {
@@ -147,33 +158,35 @@ async function renderPLC() {
   document.getElementById('kpis').innerHTML=card('PLC status',plcData.status,'Simulation state','green')+card('Operating mode',plcData.simulation_mode,'Normal or abnormal','blue')+card('Motor status',plcData.latest_reading?.Motor_Status||'UNKNOWN','Latest PLC reading','orange')+card('Last action',plcData.last_action,'Local simulation only','cyan');
   document.getElementById('primary-title').textContent='PLC controls';
   document.getElementById('primary').innerHTML=`<div class="toolbar"><button class="primary" id="plc-start">Start PLC</button><button id="plc-stop">Stop PLC</button><button id="plc-normal">Generate normal</button><button id="plc-abnormal">Generate abnormal</button></div><div class="switch-row"><span class="status">${plcData.status}</span><span class="status">${plcData.simulation_mode.toUpper ? plcData.simulation_mode.toUpperCase() : plcData.simulation_mode}</span></div>`;
-  document.getElementById('secondary-title').textContent='Latest PLC reading';
+  const devicesResponse=await fetch('/api/plc-devices'); const devices=await devicesResponse.json();
+  const deviceBody=devices.map(device=>`<tr><td>${device.name}</td><td>${device.location}</td><td>${device.protocol}</td><td>${device.status}</td><td>${device.health}</td></tr>`).join('');
+  document.getElementById('secondary-title').textContent='Simulated PLC fleet';
   const reading=plcData.latest_reading||{};
-  document.getElementById('secondary').innerHTML=card('Temperature',reading.Temperature==null?'N/A':reading.Temperature+' C','Latest reading','orange')+'<div style="height:8px"></div>'+card('Pressure',reading.Pressure==null?'N/A':reading.Pressure+' Bar','Latest reading','cyan');
+  document.getElementById('secondary').innerHTML=table(['Device','Location','Protocol','State','Health'],[deviceBody])+`<div style="height:8px"></div>`+card('Selected PLC reading',reading.Temperature==null?'N/A':reading.Temperature+' C / '+(reading.Pressure==null?'N/A':reading.Pressure+' Bar'),'PLC-01 latest temperature / pressure','cyan');
   document.getElementById('plc-start').onclick=()=>plcRequest('start'); document.getElementById('plc-stop').onclick=()=>plcRequest('stop');
   document.getElementById('plc-normal').onclick=()=>plcRequest('generate','normal'); document.getElementById('plc-abnormal').onclick=()=>plcRequest('generate','abnormal');
 }
 
 function renderMotor() {
   const records=sensorData?.records||[], stopped=records.filter(r=>r.Motor_Status==='STOPPED').length, running=records.filter(r=>r.Motor_Status==='RUNNING').length;
-  const latest=sensorData?.latest||{};
-  document.getElementById('kpis').innerHTML=card('Motor state',latest.Motor_Status||'UNKNOWN','Latest PLC reading','green')+card('Running records',running,'Historical readings','blue')+card('Stopped records',stopped,'Historical readings','orange')+card('Temperature',latest.Temperature??'N/A','Degrees Celsius','cyan');
-  document.getElementById('primary-title').textContent='Motor status history';
-  const body=records.slice(-30).reverse().map(r=>`<tr><td>${r.Timestamp||''}</td><td>${r.Motor_Status||''}</td><td>${r.Temperature??''} C</td><td>${r.Alert||'NORMAL'}</td></tr>`);
-  document.getElementById('primary').innerHTML=table(['Timestamp','Status','Temperature','Related alert'],body);
-  document.getElementById('secondary-title').textContent='Motor performance indicators';
-  const total=running+stopped, uptime=total?Math.round(running/total*100):0;
-  document.getElementById('secondary').innerHTML=card('Observed running',uptime+'%','Historical sample indicator','green')+'<div style="height:8px"></div>'+card('Abnormal stoppage readings',stopped,'Threshold/status history','orange');
+  const latest=sensorData?.latest||{}, maintenance=maintenanceData||{};
+  document.getElementById('kpis').innerHTML=card('Motor state',latest.Motor_Status||'UNKNOWN','Latest PLC reading','green')+card('RPM',maintenance.rpm==null?'N/A':maintenance.rpm,'Simulated operating speed','blue')+card('Vibration',maintenance.vibration_mm_s==null?'N/A':maintenance.vibration_mm_s+' mm/s','Simulated condition','orange')+card('Maintenance risk',maintenance.risk==null?'N/A':maintenance.risk+'/100',maintenance.status||'Unknown','red');
+  document.getElementById('primary-title').textContent='Motor status and predictive indicators';
+  const body=records.slice(-30).reverse().map(r=>`<tr><td>${r.Timestamp||''}</td><td>${r.Motor_Status||''}</td><td>${r.Temperature??''} C</td><td>${r.Alert||'NORMAL'}</td><td>${r.Vibration==null?'Simulated':r.Vibration}</td></tr>`);
+  document.getElementById('primary').innerHTML=table(['Timestamp','Status','Temperature','Related alert','Vibration'],body);
+  document.getElementById('secondary-title').textContent='Maintenance projection';
+  document.getElementById('secondary').innerHTML=card('Runtime',maintenance.runtime_hours==null?'N/A':maintenance.runtime_hours+' h','Observed historical runtime','green')+'<div style="height:8px"></div>'+card('Downtime',maintenance.downtime_hours==null?'N/A':maintenance.downtime_hours+' h','Observed historical downtime','orange')+'<div class="detail">'+(maintenance.explanation||'')+'</div>'; 
 }
 
 async function renderThreats() {
   const response=await fetch('/api/threats'); threatData=await response.json();
-  const findings=threatData.findings||[];
+  const advanced=await fetch('/api/live-analytics').then(r=>r.json());
+  const findings=(advanced.anomalies||[]).concat((threatData.findings||[])).slice(0,100);
   const high=findings.filter(r=>r.severity==='HIGH'||r.severity==='CRITICAL').length;
-  document.getElementById('kpis').innerHTML=card('Detection findings',findings.length,'Rule-based history','orange')+card('High findings',high,'HIGH or CRITICAL','red')+card('Repeated temperature','N/A','Demo rule output','cyan')+card('Active rules',(threatData.rules||[]).length,'Local thresholds','blue');
+  document.getElementById('kpis').innerHTML=card('Detection findings',findings.length,'Rules and statistical baseline','orange')+card('High findings',high,'HIGH or CRITICAL','red')+card('Detection confidence',findings.length?Math.round(findings.reduce((sum,r)=>sum+(r.confidence||r.score||0),0)/findings.length)+'%':'N/A','Explainable average','cyan')+card('Active rules',(threatData.rules||[]).length+2,'Configured local thresholds','blue');
   document.getElementById('primary-title').textContent='Detection findings';
-  const body=findings.slice(0,40).map(r=>`<tr><td>${r.timestamp}</td><td><span class="severity ${r.severity}">${r.severity}</span></td><td>${r.type}</td><td>${r.score}/100</td><td>${r.description}</td></tr>`);
-  document.getElementById('primary').innerHTML=table(['Timestamp','Severity','Finding','Risk','Description'],body);
+  const body=findings.slice(0,40).map(r=>`<tr><td>${r.timestamp}</td><td><span class="severity ${r.severity}">${r.severity}</span></td><td>${r.type||r.type}</td><td>${r.risk_score||r.score||r.confidence||0}/100</td><td>${r.explanation||r.description||r.evidence||''}</td></tr>`);
+  document.getElementById('primary').innerHTML=table(['Timestamp','Severity','Finding','Risk','Explanation and evidence'],body);
   document.getElementById('secondary-title').textContent='Detection rules';
   document.getElementById('secondary').innerHTML=(threatData.rules||[]).map(rule=>`<div style="padding:8px 0;border-bottom:1px solid #edf1f5"><strong>${rule}</strong><div class="detail">Rule-based simulated detection</div></div>`).join('');
 }
@@ -182,8 +195,8 @@ async function renderAlerts() {
   await loadData();
   document.getElementById('kpis').innerHTML=card('All alerts',alertData.length,'Historical derived alerts','blue')+card('Open',alertData.filter(r=>r.status==='Open').length,'Needs acknowledgement','orange')+card('Critical',alertData.filter(r=>r.severity==='CRITICAL').length,'CRITICAL','red')+card('Resolved',alertData.filter(r=>r.status==='Resolved').length,'Completed actions','green');
   document.getElementById('primary-title').textContent='Security alert queue';
-  document.getElementById('primary').innerHTML=`<div class="toolbar"><select id="alert-severity"><option value="">All severity</option><option>CRITICAL</option><option>HIGH</option><option>MEDIUM</option><option>LOW</option></select><select id="alert-status"><option value="">All status</option><option>Open</option><option>Acknowledged</option><option>Resolved</option></select></div><div id="alert-table"></div>`;
-  async function drawAlerts(){let severity=document.getElementById('alert-severity').value,status=document.getElementById('alert-status').value;let query=alertData;if(severity)query=query.filter(r=>r.severity===severity);if(status)query=query.filter(r=>r.status===status);const body=query.map(r=>`<tr><td>${r.timestamp}</td><td><span class="severity ${r.severity}">${r.severity}</span></td><td>${r.title}</td><td>${r.status}</td><td><button class="action-button" data-alert="${r.id}" data-status="Acknowledged">Acknowledge</button> <button class="action-button primary" data-alert="${r.id}" data-status="Resolved">Resolve</button></td></tr>`);document.getElementById('alert-table').innerHTML=table(['Timestamp','Severity','Alert','Status','Action'],body);document.querySelectorAll('[data-alert]').forEach(button=>button.onclick=async()=>{await fetch('/api/alerts/'+button.dataset.alert,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:button.dataset.status,analyst:'Analyst'})});await loadData();await renderAlerts();});}
+  document.getElementById('primary').innerHTML=`<div class="toolbar"><select id="alert-severity"><option value="">All severity</option><option>CRITICAL</option><option>HIGH</option><option>MEDIUM</option><option>LOW</option></select><select id="alert-status"><option value="">All status</option><option>Open</option><option>Acknowledged</option><option>Escalated</option><option>Resolved</option></select></div><div id="alert-table"></div>`;
+  async function drawAlerts(){let severity=document.getElementById('alert-severity').value,status=document.getElementById('alert-status').value;let query=alertData;if(severity)query=query.filter(r=>r.severity===severity);if(status)query=query.filter(r=>r.status===status);const body=query.map(r=>`<tr><td>${r.timestamp}</td><td><span class="severity ${r.severity}">${r.severity}</span></td><td>${r.title}</td><td>${r.status}</td><td><button class="action-button" data-alert="${r.id}" data-status="Acknowledged">Acknowledge</button> <button class="action-button" data-alert="${r.id}" data-status="Escalated">Escalate</button> <button class="action-button primary" data-alert="${r.id}" data-status="Resolved">Resolve</button></td></tr>`);document.getElementById('alert-table').innerHTML=table(['Timestamp','Severity','Alert','Status','Action'],body);document.querySelectorAll('[data-alert]').forEach(button=>button.onclick=async()=>{await fetch('/api/alerts/'+button.dataset.alert,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:button.dataset.status,analyst:'Analyst'})});await loadData();await renderAlerts();});}
   document.getElementById('alert-severity').onchange=drawAlerts;document.getElementById('alert-status').onchange=drawAlerts;drawAlerts();
   document.getElementById('secondary-title').textContent='Alert handling';
   document.getElementById('secondary').innerHTML='<div class="empty">Select acknowledgement or resolution in the alert queue.</div>';
@@ -195,26 +208,33 @@ function renderIncidents() {
   document.getElementById('primary').innerHTML=`<div class="toolbar"><input id="incident-search" placeholder="Search incident"><select id="incident-severity"><option value="">All severity</option><option>CRITICAL</option><option>HIGH</option><option>MEDIUM</option><option>LOW</option></select><select id="incident-status"><option value="">All status</option><option>Open</option><option>Investigating</option><option>Resolved</option><option>False Positive</option></select></div><div id="incident-table"></div>`;
   function drawIncidents(){const q=document.getElementById('incident-search').value.toLowerCase(),sev=document.getElementById('incident-severity').value,status=document.getElementById('incident-status').value;let rows=incidentData;if(sev)rows=rows.filter(r=>r.Severity===sev);if(status)rows=rows.filter(r=>r.Status===status);if(q)rows=rows.filter(r=>(`${r.Incident_ID||''} ${r.Title||''} ${r.Description||''} ${r.Assigned_To||''}`).toLowerCase().includes(q));document.getElementById('incident-table').innerHTML=incidentTable(rows);}
   document.getElementById('incident-search').oninput=drawIncidents;document.getElementById('incident-severity').onchange=drawIncidents;document.getElementById('incident-status').onchange=drawIncidents;drawIncidents();
-  document.getElementById('secondary-title').textContent='Incident update';
-  document.getElementById('secondary').innerHTML=`<div class="toolbar"><select id="incident-id">${incidentData.slice(0,100).map(r=>`<option value="${r.Incident_ID}">${r.Incident_ID}</option>`).join('')}</select><select id="incident-new-status"><option>Open</option><option>Investigating</option><option>Resolved</option><option>False Positive</option></select><input id="incident-analyst" placeholder="Analyst name"><input id="incident-notes" placeholder="Investigation notes"><input id="false-reason" placeholder="False-positive reason"><button class="primary" id="incident-save">Save update</button></div><a class="action-button" href="/api/incidents.csv">Download incidents CSV</a>`;
+  document.getElementById('secondary-title').textContent='Incident investigation workspace';
+  document.getElementById('secondary').innerHTML=`<div class="toolbar"><select id="incident-id">${incidentData.slice(0,100).map(r=>`<option value="${r.Incident_ID}">${r.Incident_ID}</option>`).join('')}</select><select id="incident-new-status"><option>Open</option><option>Investigating</option><option>Resolved</option><option>False Positive</option></select><input id="incident-analyst" placeholder="Analyst name"><input id="incident-notes" placeholder="Investigation notes"><input id="false-reason" placeholder="False-positive reason"><input id="evidence-title" placeholder="Evidence title"><input id="evidence-description" placeholder="Evidence description"><button class="primary" id="incident-save">Save update</button><button id="evidence-save">Add evidence</button></div><div class="toolbar"><a class="action-button" href="/api/incidents.csv">CSV</a><a class="action-button" href="/api/incidents.json">JSON</a><a id="pdf-link" class="action-button primary" href="#">PDF report</a></div><div id="incident-evidence"></div>`;
+  async function refreshEvidence(){const id=document.getElementById('incident-id').value;document.getElementById('pdf-link').href='/api/incidents/'+encodeURIComponent(id)+'/report.pdf';const response=await fetch('/api/incidents/'+encodeURIComponent(id)+'/evidence');const evidence=await response.json();const body=evidence.map(r=>`<tr><td>${r.Timestamp}</td><td>${r.Evidence_Type}</td><td>${r.Title}</td><td>${r.Description}</td></tr>`);document.getElementById('incident-evidence').innerHTML=table(['Timestamp','Type','Evidence','Description'],body);}
+  document.getElementById('incident-id').onchange=refreshEvidence;
   document.getElementById('incident-save').onclick=async()=>{const id=document.getElementById('incident-id').value,status=document.getElementById('incident-new-status').value,analyst=document.getElementById('incident-analyst').value||'Analyst',notes=document.getElementById('incident-notes').value,false_positive_reason=document.getElementById('false-reason').value;const response=await fetch('/api/incidents/'+encodeURIComponent(id),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({status,assigned_to:analyst,notes,false_positive_reason,analyst})});if(response.ok){await loadData();renderIncidents();}else{const data=await response.json();alert(data.detail||'Incident update failed');}};
+  document.getElementById('evidence-save').onclick=async()=>{const id=document.getElementById('incident-id').value,title=document.getElementById('evidence-title').value||'Analyst evidence',description=document.getElementById('evidence-description').value||'No description provided';const response=await fetch('/api/incidents/'+encodeURIComponent(id)+'/evidence',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({evidence_type:'Analyst evidence',title,description,source:'OT-SENTINEL SOC'})});if(response.ok)refreshEvidence();};
+  refreshEvidence();
 }
 
 async function renderNetwork() {
   const response=await fetch('/api/network'); const network=await response.json();
-  document.getElementById('kpis').innerHTML=card('Demo devices',network.devices.length,'Fictional asset inventory','blue')+card('Online',network.devices.length,'Simulated status','green')+card('Suspicious traffic',0,'No active traffic scanner','cyan')+card('Network scans',0,'No real network scanning','orange');
-  document.getElementById('primary-title').textContent='Device inventory';
-  const body=network.devices.map(r=>`<tr><td>${r.name}</td><td>${r.ip}</td><td>${r.type}</td><td>${r.status}</td><td>${r.indicator}</td></tr>`);
-  document.getElementById('primary').innerHTML=table(['Device','IP','Type','Connection','Indicator'],body);
-  document.getElementById('secondary-title').textContent='Network event log';
-  document.getElementById('secondary').innerHTML='<div class="empty">No real traffic or network events are collected. This page is a documented simulation view.</div>';
+  document.getElementById('kpis').innerHTML=card('Simulated devices',network.devices.length,'OT asset inventory','blue')+card('Online',network.devices.length,'Fictional topology status','green')+card('Protocol visibility',network.simulated_protocols.length,'Modbus and other labels','cyan')+card('Network scans',0,'No active scanning','orange');
+  document.getElementById('primary-title').textContent='Industrial network topology';
+  const nodes=(topologyData?.nodes||network.devices).slice(0,12);
+  const positions=[[5,18],[25,8],[45,18],[65,8],[85,18],[25,58],[65,58]];
+  const topology=nodes.map((node,index)=>{const pos=positions[index%positions.length];return `<div class="topology-node" style="left:${pos[0]}%;top:${pos[1]}%"><strong>${node.name||node.label}</strong><span>${node.ip||''}</span></div>`}).join('');
+  document.getElementById('primary').innerHTML=`<div class="topology">${topology}</div><div class="detail">Simulated OT relationships. Protocol inspection is not active.</div>`;
+  document.getElementById('secondary-title').textContent='Device and protocol inventory';
+  const body=network.devices.map(r=>`<tr><td>${r.name}</td><td>${r.ip}</td><td>${r.protocol||''}</td><td>${r.status}</td></tr>`);
+  document.getElementById('secondary').innerHTML=table(['Device','IP','Protocol','Status'],body);
 }
 
 async function renderEvents() {
   let response=await fetch('/api/events'); eventData=await response.json();
   document.getElementById('kpis').innerHTML=card('Event records',eventData.length,'Centralized sensor history','cyan')+card('High / alert events',eventData.filter(r=>r.severity==='HIGH').length,'Sensor alerts','red')+card('Low / normal events',eventData.filter(r=>r.severity==='LOW').length,'Normal readings','green')+card('Timestamped',eventData.filter(r=>r.timestamp).length,'Chronological records','blue');
   document.getElementById('primary-title').textContent='Centralized event history';
-  document.getElementById('primary').innerHTML=`<div class="toolbar"><input id="event-search" placeholder="Search events"><select id="event-severity"><option value="">All severity</option><option>HIGH</option><option>LOW</option></select><a class="action-button" href="/api/events.csv">Download CSV</a></div><div id="event-table"></div>`;
+  document.getElementById('primary').innerHTML=`<div class="toolbar"><input id="event-search" placeholder="Search events"><select id="event-severity"><option value="">All severity</option><option>HIGH</option><option>LOW</option></select><a class="action-button" href="/api/events.csv">CSV</a><a class="action-button" href="/api/events.json">JSON</a></div><div id="event-table"></div>`;
   function drawEvents(){const q=document.getElementById('event-search').value.toLowerCase(),sev=document.getElementById('event-severity').value;let rows=eventData;if(sev)rows=rows.filter(r=>r.severity===sev);if(q)rows=rows.filter(r=>(`${r.timestamp} ${r.event} ${r.severity} ${r.description}`).toLowerCase().includes(q));const body=rows.map(r=>`<tr><td>${r.timestamp}</td><td><span class="severity ${r.severity}">${r.severity}</span></td><td>${r.event}</td><td>${r.description}</td></tr>`);document.getElementById('event-table').innerHTML=table(['Timestamp','Severity','Event','Description'],body);}
   document.getElementById('event-search').oninput=drawEvents;document.getElementById('event-severity').onchange=drawEvents;drawEvents();
   document.getElementById('secondary-title').textContent='Event sources';
@@ -226,7 +246,7 @@ async function renderAudit() {
   document.getElementById('kpis').innerHTML=card('Audit records',rows.length,'Append-only history','blue')+card('Incidents',new Set(rows.map(r=>r.Incident_ID)).size,'With actions','cyan')+card('Analysts',new Set(rows.map(r=>r.Analyst).filter(Boolean)).size,'Recorded analysts','green')+card('Latest action',rows.length?rows[rows.length-1].Timestamp:'N/A','Audit timestamp','orange');
   const body=rows.slice().reverse().slice(0,30).map(r=>`<tr><td>${r.Timestamp||''}</td><td>${r.Incident_ID||''}</td><td>${r.Action||''}</td><td>${r.Analyst||''}</td></tr>`);
   document.getElementById('primary-title').textContent='Investigation timeline'; document.getElementById('primary').innerHTML=table(['Timestamp','Incident','Action','Analyst'],body);
-  document.getElementById('secondary-title').textContent='Audit record'; document.getElementById('secondary').innerHTML='<div class="empty">New updates append records and never overwrite previous history.</div>';
+  document.getElementById('secondary-title').textContent='Tamper-evident integrity'; const integrity=integrityData||{}; document.getElementById('secondary').innerHTML=card('Integrity status',integrity.status||'Unknown','Hash-chain verification','green')+'<div style="height:8px"></div>'+card('Verified records',integrity.valid==null?'N/A':integrity.valid,'Invalid: '+(integrity.invalid||0),'cyan')+'<div style="height:8px"></div>'+'<a class="action-button" href="/api/audit.json">Download audit JSON</a>';
 }
 
 const titles={overview:['Security Overview','Operational telemetry and incident summary'],live:['Live Monitoring','Real-time-style simulated sensor readings'],plc:['PLC Simulator','Normal and abnormal local simulation controls'],motor:['Motor Monitoring','Motor status and historical performance'],threats:['Threat Detection','Rule-based sensor findings and risk scoring'],alerts:['Security Alerts','Severity, acknowledgement and resolution'],incidents:['SIEM Incident Dashboard','Centralized incident investigation and reporting'],network:['Network Monitoring','Fictional OT asset and connection status'],events:['Event Logs','Centralized searchable simulation history'],audit:['Investigation Audit Trail','Chronological append-only actions']};

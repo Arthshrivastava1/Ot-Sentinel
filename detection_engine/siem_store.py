@@ -5,11 +5,13 @@ Educational local simulation only.
 from __future__ import annotations
 
 import csv
+import hashlib
+import json
 import sqlite3
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Dict, Iterable, Optional
 
 import pandas as pd
 
@@ -85,19 +87,181 @@ class SIEMStore:
                     FOREIGN KEY (incident_id) REFERENCES incidents(incident_id)
                 )
             """)
+            audit_columns = {row[1] for row in connection.execute("PRAGMA table_info(audit_log)").fetchall()}
+            if "previous_hash" not in audit_columns:
+                connection.execute("ALTER TABLE audit_log ADD COLUMN previous_hash TEXT NOT NULL DEFAULT ''")
+            if "record_hash" not in audit_columns:
+                connection.execute("ALTER TABLE audit_log ADD COLUMN record_hash TEXT NOT NULL DEFAULT ''")
+
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS incident_evidence (
+                    evidence_id TEXT PRIMARY KEY,
+                    incident_id TEXT NOT NULL,
+                    evidence_type TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    source TEXT NOT NULL DEFAULT 'OT-SENTINEL',
+                    timestamp TEXT NOT NULL,
+                    FOREIGN KEY (incident_id) REFERENCES incidents(incident_id)
+                )
+            """)
+
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_incidents_status ON incidents(status)"
             )
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_incidents_created ON incidents(created_at)"
             )
+            audit_columns = {row[1] for row in connection.execute("PRAGMA table_info(audit_log)").fetchall()}
+            if "previous_hash" not in audit_columns:
+                connection.execute("ALTER TABLE audit_log ADD COLUMN previous_hash TEXT NOT NULL DEFAULT ''")
+            if "record_hash" not in audit_columns:
+                connection.execute("ALTER TABLE audit_log ADD COLUMN record_hash TEXT NOT NULL DEFAULT ''")
+
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS incident_evidence (
+                    evidence_id TEXT PRIMARY KEY,
+                    incident_id TEXT NOT NULL,
+                    evidence_type TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    source TEXT NOT NULL DEFAULT 'OT-SENTINEL',
+                    timestamp TEXT NOT NULL,
+                    FOREIGN KEY (incident_id) REFERENCES incidents(incident_id)
+                )
+            """)
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_audit_incident ON audit_log(incident_id, timestamp)"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_evidence_incident ON incident_evidence(incident_id)"
+            )
+
+            legacy_rows = connection.execute("""
+                SELECT audit_id, timestamp, incident_id, action, old_value, new_value, analyst, details
+                FROM audit_log WHERE record_hash = '' OR previous_hash = ''
+                ORDER BY timestamp ASC, audit_id ASC
+            """).fetchall()
+            previous_hash = "GENESIS"
+            all_hashed = connection.execute("""
+                SELECT record_hash FROM audit_log WHERE record_hash <> ''
+                ORDER BY timestamp ASC, audit_id ASC LIMIT 1
+            """).fetchone()
+            if all_hashed:
+                previous_hash = all_hashed[0]
+            for row in legacy_rows:
+                values = {
+                    "timestamp": row["timestamp"], "incident_id": row["incident_id"],
+                    "action": row["action"], "old_value": row["old_value"],
+                    "new_value": row["new_value"], "analyst": row["analyst"],
+                    "details": row["details"],
+                }
+                record_hash = self._hash_record(previous_hash, values)
+                connection.execute("""
+                    UPDATE audit_log SET previous_hash = ?, record_hash = ? WHERE audit_id = ?
+                """, (previous_hash, record_hash, row["audit_id"]))
+                previous_hash = record_hash
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_evidence_incident ON incident_evidence(incident_id)"
             )
 
     @staticmethod
     def now() -> str:
         return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    @staticmethod
+    def _hash_record(previous_hash: str, values: dict) -> str:
+        payload = {
+            "previous_hash": previous_hash,
+            "timestamp": values.get("timestamp", ""),
+            "incident_id": values.get("incident_id", ""),
+            "action": values.get("action", ""),
+            "old_value": values.get("old_value", ""),
+            "new_value": values.get("new_value", ""),
+            "analyst": values.get("analyst", ""),
+            "details": values.get("details", ""),
+        }
+        return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
+
+    def append_audit(self, incident_id: str, action: str, old_value="", new_value="",
+                     analyst="System", details="") -> str:
+        with self.connect() as connection:
+            previous = connection.execute("""
+                SELECT record_hash FROM audit_log
+                WHERE record_hash <> ''
+                ORDER BY timestamp DESC, audit_id DESC LIMIT 1
+            """).fetchone()
+            previous_hash = previous["record_hash"] if previous else "GENESIS"
+            timestamp = self.now()
+            values = {
+                "timestamp": timestamp, "incident_id": incident_id, "action": action,
+                "old_value": str(old_value), "new_value": str(new_value),
+                "analyst": analyst or "System", "details": str(details),
+            }
+            record_hash = self._hash_record(previous_hash, values)
+            audit_id = "AUD-" + uuid.uuid4().hex
+            connection.execute("""
+                INSERT INTO audit_log
+                (audit_id, timestamp, incident_id, action, old_value, new_value, analyst, details, previous_hash, record_hash)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (audit_id, timestamp, incident_id, action, str(old_value), str(new_value),
+                  analyst or "System", str(details), previous_hash, record_hash))
+        return audit_id
+
+    def add_evidence(self, incident_id: str, evidence_type: str, title: str,
+                     description: str, source="OT-SENTINEL") -> str:
+        evidence_id = "EVD-" + uuid.uuid4().hex[:16]
+        with self.connect() as connection:
+            connection.execute("""
+                INSERT INTO incident_evidence
+                (evidence_id, incident_id, evidence_type, title, description, source, timestamp)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, (evidence_id, incident_id, evidence_type, title, description, source, self.now()))
+        return evidence_id
+
+    def list_evidence(self, incident_id: str) -> pd.DataFrame:
+        with self.connect() as connection:
+            rows = connection.execute("""
+                SELECT * FROM incident_evidence WHERE incident_id = ? ORDER BY timestamp ASC
+            """, (incident_id,)).fetchall()
+        if not rows:
+            return pd.DataFrame(columns=["Evidence_ID", "Incident_ID", "Evidence_Type", "Title", "Description", "Source", "Timestamp"])
+        frame = pd.DataFrame([dict(row) for row in rows])
+        frame = frame.rename(columns={
+            "evidence_id": "Evidence_ID", "incident_id": "Incident_ID",
+            "evidence_type": "Evidence_Type", "title": "Title",
+            "description": "Description", "source": "Source", "timestamp": "Timestamp",
+        })
+        return frame[["Evidence_ID", "Incident_ID", "Evidence_Type", "Title", "Description", "Source", "Timestamp"]]
+
+    def verify_audit_integrity(self, incident_id: Optional[str] = None) -> Dict:
+        with self.connect() as connection:
+            if incident_id:
+                rows = connection.execute("""
+                    SELECT * FROM audit_log WHERE incident_id = ? ORDER BY timestamp ASC, audit_id ASC
+                """, (incident_id,)).fetchall()
+            else:
+                rows = connection.execute("""
+                    SELECT * FROM audit_log ORDER BY timestamp ASC, audit_id ASC
+                """).fetchall()
+
+        valid = 0
+        invalid = 0
+        previous = "GENESIS"
+        for row in rows:
+            values = {
+                "timestamp": row["timestamp"], "incident_id": row["incident_id"],
+                "action": row["action"], "old_value": row["old_value"],
+                "new_value": row["new_value"], "analyst": row["analyst"],
+                "details": row["details"],
+            }
+            expected = self._hash_record(row["previous_hash"] or previous, values)
+            if row["record_hash"] and row["record_hash"] == expected:
+                valid += 1
+            else:
+                invalid += 1
+            previous = row["record_hash"] or previous
+        return {"valid": valid, "invalid": invalid, "total": len(rows), "status": "Verified" if invalid == 0 else "Review required"}
 
     def migrate_csv(self) -> int:
         """Import legacy CSV rows once; existing database IDs and keys win."""
@@ -225,16 +389,8 @@ class SIEMStore:
                 if not cursor.rowcount:
                     return False, event_key
                 incident_id = values["incident_id"]
-                connection.execute("""
-                    INSERT INTO audit_log
-                    (audit_id, timestamp, incident_id, action, old_value, new_value, analyst, details)
-                    VALUES (?, ?, ?, 'INCIDENT_CREATED', '', ?, 'System', ?)
-                """, (
-                    "AUD-" + uuid.uuid4().hex,
-                    self.now(), incident_id, values["status"],
-                    values["title"],
-                ))
-                return True, incident_id
+            self.append_audit(incident_id, "INCIDENT_CREATED", "", values["status"], "System", values["title"])
+            return True, incident_id
         except sqlite3.Error:
             return False, event_key
 
@@ -270,27 +426,23 @@ class SIEMStore:
             ))
 
             changes = [
-                ("STATUS_CHANGED", row["status"], status),
-                ("ASSIGNEE_CHANGED", row["assigned_to"], new_assigned),
-                ("INVESTIGATION_NOTES_UPDATED", row["investigation_notes"], new_notes),
-                ("FALSE_POSITIVE_DECISION", row["false_positive_reason"], new_reason),
+                ("STATUS_CHANGED", row["status"], status, ""),
+                ("ASSIGNEE_CHANGED", row["assigned_to"], new_assigned, ""),
+                ("INVESTIGATION_NOTES_UPDATED", row["investigation_notes"], new_notes, ""),
+                ("FALSE_POSITIVE_DECISION", row["false_positive_reason"], new_reason, ""),
             ]
-            for action, old_value, new_value in changes:
+            audit_jobs = []
+            for action, old_value, new_value, details in changes:
                 if str(old_value) != str(new_value):
-                    connection.execute("""
-                        INSERT INTO audit_log
-                        (audit_id, timestamp, incident_id, action, old_value, new_value, analyst, details)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, '')
-                    """, (
-                        "AUD-" + uuid.uuid4().hex, timestamp, incident_id,
-                        action, str(old_value), str(new_value), analyst.strip() or "Analyst",
-                    ))
+                    audit_jobs.append((action, str(old_value), str(new_value), details))
             if status == "Resolved" and row["status"] != "Resolved":
-                connection.execute("""
-                    INSERT INTO audit_log
-                    (audit_id, timestamp, incident_id, action, old_value, new_value, analyst, details)
-                    VALUES (?, ?, ?, 'RESOLUTION_ACTION', ?, 'Resolved', ?, 'Incident marked resolved')
-                """, ("AUD-" + uuid.uuid4().hex, timestamp, incident_id, row["status"], analyst.strip() or "Analyst"))
+                audit_jobs.append(("RESOLUTION_ACTION", row["status"], "Resolved", "Incident marked resolved"))
+
+        for action, old_value, new_value, details in audit_jobs:
+            self.append_audit(
+                incident_id, action, old_value, new_value,
+                analyst.strip() or "Analyst", details,
+            )
         return True
 
     def list_incidents(self) -> pd.DataFrame:

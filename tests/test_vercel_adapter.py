@@ -59,6 +59,7 @@ def test_all_restored_module_routes():
         "/api/events",
         "/api/events.csv",
         "/api/audit",
+        "/api/motor-advanced",
     ]
     for route in routes:
         response = client.get(route)
@@ -78,6 +79,39 @@ def test_alert_action():
         assert response.status_code == 200
 
 
+def test_advanced_routes():
+    routes = [
+        "/api/overview",
+        "/api/live-analytics",
+        "/api/motor-advanced",
+        "/api/topology",
+        "/api/audit-integrity",
+        "/api/incidents.json",
+        "/api/plc-devices",
+        "/api/config",
+    ]
+    for route in routes:
+        response = client.get(route)
+        assert response.status_code == 200, route
+
+
+def test_evidence_and_pdf():
+    incidents = client.get("/api/incidents").json()
+    if not incidents:
+        return
+    incident_id = incidents[0]["Incident_ID"]
+    evidence_response = client.post(
+        f"/api/incidents/{incident_id}/evidence",
+        json={"evidence_type": "Analyst note", "title": "Test evidence", "description": "Validated through automated smoke testing", "source": "Test suite"},
+    )
+    assert evidence_response.status_code == 200
+    evidence = client.get(f"/api/incidents/{incident_id}/evidence")
+    assert evidence.status_code == 200
+    report = client.get(f"/api/incidents/{incident_id}/report.pdf")
+    assert report.status_code == 200
+    assert report.headers["content-type"].startswith("application/pdf")
+
+
 if __name__ == "__main__":
     test_health()
     test_dashboard()
@@ -87,4 +121,6 @@ if __name__ == "__main__":
     test_all_restored_module_routes()
     test_plc_actions()
     test_alert_action()
-    print("PASS: Vercel adapter HTTP smoke tests")
+    test_advanced_routes()
+    test_evidence_and_pdf()
+    print("PASS: Vercel advanced adapter HTTP smoke tests")
