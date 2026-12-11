@@ -40,7 +40,100 @@ def _database_path() -> Path:
     return bundled
 
 
-store = SIEMStore(db_file=_database_path())
+try:
+    store = SIEMStore(db_file=_database_path())
+except Exception:
+    class _FallbackStore:
+        def __init__(self):
+            self.incidents = pd.DataFrame(columns=[
+                "Incident_ID", "Created_At", "Last_Updated", "Severity", "Title",
+                "Source", "Description", "Status", "Assigned_To", "Investigation_Notes",
+                "Event_Key", "Event_Count", "Correlated_Events", "MITRE_Tactic",
+                "MITRE_Technique", "Priority_Score", "Priority", "Risk_Explanation",
+                "Original_Event_IDS", "Correlation_Evidence", "False_Positive_Reason",
+                "False_Positive_Analyst", "False_Positive_Reviewed_At",
+            ])
+            csv_file = DATA_DIR / "siem_incidents.csv"
+            if csv_file.exists():
+                try:
+                    self.incidents = pd.read_csv(csv_file)
+                except Exception:
+                    pass
+            self.audit = pd.DataFrame(columns=["Audit_ID", "Timestamp", "Incident_ID", "Action", "Old_Value", "New_Value", "Analyst", "Details"])
+            self.evidence = pd.DataFrame(columns=["Evidence_ID", "Incident_ID", "Evidence_Type", "Title", "Description", "Source", "Timestamp"])
+
+        def list_incidents(self):
+            return self.incidents.copy()
+
+        def get_audit(self, incident_id=None):
+            if incident_id:
+                return self.audit[self.audit["Incident_ID"].astype(str) == str(incident_id)].copy()
+            return self.audit.copy()
+
+        def create_incident(self, candidate):
+            event_key = str(candidate.get("Event_Key", "")).strip()
+            if not event_key:
+                return False, "Missing event key"
+            if "Event_Key" in self.incidents.columns:
+                known = set(self.incidents["Event_Key"].astype(str).tolist())
+                if event_key in known:
+                    return False, event_key
+            incident_id = "OT-" + __import__("uuid").uuid4().hex[:8].upper()
+            row = {
+                "Incident_ID": incident_id,
+                "Created_At": str(candidate.get("Created_At", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))),
+                "Last_Updated": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "Severity": str(candidate.get("Severity", "MEDIUM")).upper(),
+                "Title": str(candidate.get("Title", "Simulated incident")),
+                "Source": str(candidate.get("Source", "PLC-01")),
+                "Description": str(candidate.get("Description", "Simulated sensor finding")),
+                "Status": "Open",
+                "Assigned_To": "Unassigned",
+                "Investigation_Notes": "",
+                "Event_Key": event_key,
+                "Event_Count": int(candidate.get("Event_Count", 1)),
+                "Correlated_Events": str(candidate.get("Correlated_Events", "")),
+                "MITRE_Tactic": str(candidate.get("MITRE_Tactic", "Unknown")),
+                "MITRE_Technique": str(candidate.get("MITRE_Technique", "No technique inferred")),
+                "Priority_Score": int(candidate.get("Priority_Score", 0)),
+                "Priority": str(candidate.get("Priority", "P4 - Low")),
+                "Risk_Explanation": str(candidate.get("Risk_Explanation", "")),
+                "Original_Event_IDS": str(candidate.get("Original_Event_IDS", "")),
+                "Correlation_Evidence": str(candidate.get("Correlation_Evidence", "")),
+                "False_Positive_Reason": "",
+                "False_Positive_Analyst": "",
+                "False_Positive_Reviewed_At": "",
+            }
+            self.incidents = pd.concat([self.incidents, pd.DataFrame([row])], ignore_index=True)
+            return True, incident_id
+
+        def update_incident(self, incident_id, status, assigned_to, notes, false_positive_reason, analyst):
+            if status == "False Positive" and not false_positive_reason.strip():
+                raise ValueError("A false-positive reason is required")
+            match = self.incidents["Incident_ID"].astype(str) == str(incident_id)
+            if not match.any():
+                return False
+            index = self.incidents.index[match][0]
+            self.incidents.at[index, "Status"] = status
+            self.incidents.at[index, "Assigned_To"] = assigned_to.strip() or "Unassigned"
+            self.incidents.at[index, "Investigation_Notes"] = notes.strip()
+            self.incidents.at[index, "False_Positive_Reason"] = false_positive_reason.strip() if status == "False Positive" else ""
+            self.incidents.at[index, "Last_Updated"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            return True
+
+        def add_evidence(self, incident_id, evidence_type, title, description, source="OT-SENTINEL"):
+            evidence_id = "EVD-" + __import__("uuid").uuid4().hex[:16]
+            row = {"Evidence_ID": evidence_id, "Incident_ID": incident_id, "Evidence_Type": evidence_type, "Title": title, "Description": description, "Source": source, "Timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+            self.evidence = pd.concat([self.evidence, pd.DataFrame([row])], ignore_index=True)
+            return evidence_id
+
+        def list_evidence(self, incident_id):
+            return self.evidence[self.evidence["Incident_ID"].astype(str) == str(incident_id)].copy()
+
+        def verify_audit_integrity(self, incident_id=None):
+            return {"valid": 0, "invalid": 0, "total": 0, "status": "Unavailable", "reason": "Persistent SQLite audit unavailable; CSV fallback active."}
+
+    store = _FallbackStore()
 plc_state = {
     "status": "STOPPED",
     "simulation_mode": "normal",
