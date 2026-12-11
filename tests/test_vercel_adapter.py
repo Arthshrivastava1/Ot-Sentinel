@@ -23,6 +23,7 @@ def test_dashboard():
     response = client.get("/")
     assert response.status_code == 200
     assert "OT SENTINEL" in response.text
+    assert response.text.count("overviewData = await responses[7].json()") == 1
     for module_name in (
         "Live monitoring", "PLC simulator", "Motor monitoring", "Threat detection",
         "Security alerts", "SIEM incidents", "Network monitoring", "Event logs",

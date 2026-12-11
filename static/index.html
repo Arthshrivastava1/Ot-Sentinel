@@ -104,7 +104,6 @@ async function loadData() {
   threatData = await responses[2].json(); alertData = await responses[3].json();
   networkData = await responses[4].json(); plcData = await responses[5].json(); eventData = await responses[6].json();
   overviewData = await responses[7].json(); liveData = await responses[8].json(); maintenanceData = await responses[9].json(); topologyData = await responses[10].json(); integrityData = await responses[11].json();
-  overviewData = await responses[7].json(); liveData = await responses[8].json(); maintenanceData = await responses[9].json(); topologyData = await responses[10].json(); integrityData = await responses[11].json();
   if (currentView === 'overview') renderOverview();
 }
 
