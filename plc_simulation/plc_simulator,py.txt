@@ -1,0 +1,30 @@
+
+import time
+import random
+from datetime import datetime
+
+print("================================")
+print("       OT SENTINEL LAB")
+print("        PLC SIMULATOR")
+print("================================")
+
+while True:
+    temperature = round(random.uniform(25, 85), 2)
+    pressure = round(random.uniform(1, 10), 2)
+    motor_status = random.choice(["RUNNING", "STOPPED"])
+
+    print("Timestamp:", datetime.now())
+    print("Temperature:", temperature, "°C")
+    print("Pressure:", pressure, "Bar")
+    print("Motor Status:", motor_status)
+
+    if temperature > 70:
+        print("WARNING: High Temperature!")
+
+    if pressure > 8:
+        print("WARNING: High Pressure!")
+
+    print("--------------------------------")
+
+    time.sleep(3)
+

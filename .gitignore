@@ -1,0 +1,22 @@
+# Python environments and caches
+.venv/
+__pycache__/
+*.py[cod]
+
+# SQLite runtime files
+*.db-shm
+*.db-wal
+
+# Local editor and OS files
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Source backups and duplicate test snapshots
+*.backup_*
+*.ui_backup_*
+*_backup.py
+*_backup_*.py
+app_test.py
+app_test_before_siem_*.py
+app_test_*.py
