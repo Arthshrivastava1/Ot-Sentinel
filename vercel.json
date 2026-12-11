@@ -5,7 +5,7 @@
   ],
   "functions": {
     "app.py": {
-      "excludeFiles": "{.venv/**,tests/**,dashboard/**,screenshots/**,honeypot/**,network_monitor/**,plc_simulation/*backup*.py,**/*.ui_backup_*,**/*.backup_*}"
+      "excludeFiles": "{.venv/**,tests/**,dashboard/**,screenshots/**,honeypot/**,network_monitor/**,data/ot_sentinel.db,plc_simulation/*backup*.py,**/*.ui_backup_*,**/*.backup_*}"
     }
   }
 }
