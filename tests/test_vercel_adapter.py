@@ -23,6 +23,11 @@ def test_dashboard():
     response = client.get("/")
     assert response.status_code == 200
     assert "OT SENTINEL" in response.text
+    for module_name in (
+        "Live monitoring", "PLC simulator", "Motor monitoring", "Threat detection",
+        "Security alerts", "SIEM incidents", "Network monitoring", "Event logs",
+    ):
+        assert module_name in response.text
 
 
 def test_sensor_api():
@@ -45,10 +50,41 @@ def test_incident_csv():
     assert response.headers["content-type"].startswith("text/csv")
 
 
+def test_all_restored_module_routes():
+    routes = [
+        "/api/threats",
+        "/api/alerts",
+        "/api/plc",
+        "/api/network",
+        "/api/events",
+        "/api/events.csv",
+        "/api/audit",
+    ]
+    for route in routes:
+        response = client.get(route)
+        assert response.status_code == 200, route
+
+
+def test_plc_actions():
+    response = client.post("/api/plc", json={"action": "start", "mode": "normal"})
+    assert response.status_code == 200
+    assert response.json()["status"] in ("RUNNING", "STOPPED")
+
+
+def test_alert_action():
+    alerts = client.get("/api/alerts").json()
+    if alerts:
+        response = client.post(f"/api/alerts/{alerts[0]['id']}", json={"status": "Acknowledged", "analyst": "Test Analyst"})
+        assert response.status_code == 200
+
+
 if __name__ == "__main__":
     test_health()
     test_dashboard()
     test_sensor_api()
     test_incident_api()
     test_incident_csv()
+    test_all_restored_module_routes()
+    test_plc_actions()
+    test_alert_action()
     print("PASS: Vercel adapter HTTP smoke tests")

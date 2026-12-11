@@ -15,6 +15,7 @@ Thumbs.db
 # Source backups and duplicate test snapshots
 *.backup_*
 *.ui_backup_*
+*.feature_backup_*
 *_backup.py
 *_backup_*.py
 app_test.py
