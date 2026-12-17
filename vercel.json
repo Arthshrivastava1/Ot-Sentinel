@@ -1,11 +1,14 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
-    { "source": "/(.*)", "destination": "/api/index.py" }
+    {
+      "source": "/api/v1/(.*)",
+      "destination": "/api/demo"
+    }
   ],
   "functions": {
-    "app.py": {
-      "excludeFiles": "{.venv/**,tests/**,dashboard/**,screenshots/**,honeypot/**,network_monitor/**,data/ot_sentinel.db,plc_simulation/*backup*.py,**/*.ui_backup_*,**/*.backup_*}"
+    "api/demo.py": {
+      "includeFiles": "detection_engine/**"
     }
   }
 }

@@ -3,9 +3,24 @@
 __pycache__/
 *.py[cod]
 
+# Node and Next.js build outputs
+node_modules/
+.next/
+out/
+
 # SQLite runtime files
+*.db
 *.db-shm
 *.db-wal
+data/
+
+# Local OT simulation/runtime data
+plc_simulation/
+
+# Local environment and credential files
+.env
+.env.*
+!.env.example
 
 # Local editor and OS files
 .vscode/

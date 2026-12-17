@@ -1,5 +1,10 @@
+import os
 import sys
+import tempfile
 from pathlib import Path
+
+TEST_DATABASE_DIRECTORY = tempfile.TemporaryDirectory(prefix="ot_sentinel_vercel_test_")
+os.environ["OT_SENTINEL_DB_PATH"] = str(Path(TEST_DATABASE_DIRECTORY.name) / "ot_sentinel.db")
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:

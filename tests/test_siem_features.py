@@ -75,5 +75,9 @@ def run_tests():
     print("PASS: SIEM persistence and correlation smoke tests")
 
 
+def test_siem_features():
+    run_tests()
+
+
 if __name__ == "__main__":
     run_tests()
