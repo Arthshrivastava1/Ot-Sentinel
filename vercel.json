@@ -3,7 +3,7 @@
   "rewrites": [
     {
       "source": "/api/v1/(.*)",
-      "destination": "/api/demo"
+      "destination": "/api/demo.py"
     }
   ],
   "functions": {
