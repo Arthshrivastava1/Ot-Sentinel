@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: ot-sentinel-api
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.0
+      - key: OT_SENTINEL_DB_PATH
+        value: /var/data/ot_sentinel.db
+    disk:
+      name: ot-sentinel-api-data
+      mountPath: /var/data
+      sizeGB: 1
+
+  - type: web
+    name: ot-sentinel-dashboard
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: streamlit run dashboard/app.py --server.address 0.0.0.0 --server.port $PORT --server.headless true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.0
+      - key: OT_SENTINEL_DB_PATH
+        value: /var/data/ot_sentinel.db
+    disk:
+      name: ot-sentinel-dashboard-data
+      mountPath: /var/data
+      sizeGB: 1

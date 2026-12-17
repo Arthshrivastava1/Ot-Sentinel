@@ -7,6 +7,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import os
 import sqlite3
 import uuid
 from datetime import datetime
@@ -32,7 +33,9 @@ class SIEMStore:
         base_dir = Path(__file__).resolve().parent.parent
         db_dir = base_dir / "data"
         db_dir.mkdir(parents=True, exist_ok=True)
-        self.db_file = Path(db_file) if db_file else db_dir / "ot_sentinel.db"
+        configured_db = os.getenv("OT_SENTINEL_DB_PATH")
+        self.db_file = Path(db_file or configured_db or db_dir / "ot_sentinel.db")
+        self.db_file.parent.mkdir(parents=True, exist_ok=True)
         self.csv_file = Path(csv_file) if csv_file else base_dir / "plc_simulation" / "siem_incidents.csv"
         self.audit_csv_file = Path(audit_csv_file) if audit_csv_file else base_dir / "plc_simulation" / "siem_audit_log.csv"
         self._initialize()

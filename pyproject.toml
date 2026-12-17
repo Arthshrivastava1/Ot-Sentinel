@@ -6,6 +6,9 @@ dependencies = [
   "fastapi>=0.115",
   "pandas>=2.0",
   "reportlab>=4.2",
+  "uvicorn[standard]>=0.30",
+  "streamlit>=1.40",
+  "streamlit-autorefresh>=1.0",
 ]
 
 [tool.vercel]
