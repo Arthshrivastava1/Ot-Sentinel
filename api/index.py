@@ -1,4 +1,4 @@
-"""Vercel Python ASGI entrypoint."""
-from app import app
+"""Vercel ASGI entrypoint for the OT SENTINEL demo API."""
+from api.demo import app
 
 __all__ = ["app"]

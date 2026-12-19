@@ -3,11 +3,11 @@
   "rewrites": [
     {
       "source": "/api/v1/(.*)",
-      "destination": "/api/demo.py"
+      "destination": "/api/index.py"
     }
   ],
   "functions": {
-    "api/demo.py": {
+    "api/index.py": {
       "includeFiles": "detection_engine/**"
     }
   }
